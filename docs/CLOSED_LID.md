@@ -67,6 +67,41 @@ item, not a proven cleanup guarantee. Avoid concurrent power-manager sessions:
 macOS's global flag cannot distinguish another tool writing the same value while
 Vibesomnia owns it.
 
+## Start refusals and unowned overrides (issue #3)
+
+macOS stores `SleepDisabled` with its system power settings and applies it again
+at startup, while `/private/var/run` (and the guard record in it) is cleared at
+boot. A closed-lid session cut off by a restart, crash or power loss can
+therefore leave `SleepDisabled=1` with no Vibesomnia record, which looks the same
+as an override set by another utility or by hand.
+
+Before acquiring, the app writes a user-owned marker
+(`lid-session.json` in its Control directory) holding the session nonce and the
+boot session UUID (`kern.bootsessionuuid`). The marker is written only after the
+app has verified normal state, and removed once a stop is confirmed with normal
+sleep and no guard state. A refused start is classified from read-only evidence:
+
+- Guard lock with this user's record and no live worker: use Recover session.
+- Guard lock with a live worker: another Vibesomnia session or app copy is active.
+- Guard lock owned by another user, or a lock without a readable record.
+- `SleepDisabled=1`, no lock, and a marker from an earlier boot: most likely left
+  over from Vibesomnia's interrupted session.
+- `SleepDisabled=1` and no such evidence: owner unknown (another utility, a manual
+  `pmset` setting, or an interrupted session from a build without the marker).
+
+Other running copies of Vibesomnia are mentioned as context only; their presence
+does not establish that they own the override. In every case Vibesomnia leaves
+the flag unchanged: no adoption, automatic reset or interference with another
+power utility. Messages for unowned flags name the manual step (open the lid, run
+`sudo pmset -a disablesleep 0`). An in-app, consented reset for the
+interrupted-session case is a separate decision.
+
+Limits: a marker can outlive a session that ended without a confirmed stop (for
+example a force-quit app whose worker restored sleep). If another tool later sets
+the flag and the Mac restarts, the message would point at Vibesomnia; the wording
+says "most likely" for this reason. Starting any new session from normal state
+replaces the marker.
+
 ## Evidence
 
 Local elevated tests: successful activation, normal stop and state cleanup, and
